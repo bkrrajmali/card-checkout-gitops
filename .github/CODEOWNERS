@@ -1,0 +1,16 @@
+# Who must approve a pull request. The last matching line wins.
+# One of the two is enough, and nobody can approve their own pull request.
+# In a company, use teams, for example @your-org/release-managers.
+*                       @bkrishna1104 @bkrrajmali
+
+# Staging releases: tech leads
+/releases/staging/      @bkrishna1104 @bkrrajmali
+/environments/staging/  @bkrishna1104 @bkrrajmali
+
+# Production releases and settings: release managers
+/releases/prod/         @bkrishna1104 @bkrrajmali
+/environments/prod/     @bkrishna1104 @bkrrajmali
+
+# Argo CD rules and this file: platform team
+/argocd/                @bkrishna1104 @bkrrajmali
+/.github/               @bkrishna1104 @bkrrajmali

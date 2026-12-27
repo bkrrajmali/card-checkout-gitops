@@ -1,0 +1,107 @@
+# Opens a pull request that moves one service to the next environment.
+# It never deploys: merging the PR is the approval.
+name: Promote
+
+run-name: Promote ${{ inputs.service }} to ${{ inputs.to }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      service:
+        type: choice
+        required: true
+        options: [gateway, orders, customers, catalog, inventory]
+      to:
+        description: "staging takes the dev version, prod takes the staging version"
+        type: choice
+        required: true
+        options: [staging, prod]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-${{ inputs.service }}-${{ inputs.to }}
+
+jobs:
+  open-pr:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      # A PR opened with the built-in token would not start the "validate" check,
+      # and the bot being the author lets you approve the PR yourself.
+      - id: app
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.GITOPS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          token: ${{ steps.app.outputs.token }}
+
+      - name: Copy the version and open the PR
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          BOT: ${{ steps.app.outputs.app-slug }}[bot]
+          SERVICE: ${{ inputs.service }}
+          TO: ${{ inputs.to }}
+          APP_REPO: ${{ github.repository_owner }}/${{ vars.APP_REPO }}
+          REQUESTED_BY: ${{ github.actor }}
+        run: |
+          if [ "$TO" = "prod" ]; then from=staging; else from=dev; fi
+          src="releases/$from/$SERVICE.yaml"
+          dst="releases/$TO/$SERVICE.yaml"
+
+          if [ ! -f "$src" ]; then
+            echo "::error::$SERVICE has not been released to $from yet"
+            exit 1
+          fi
+          new=$(yq '.image.tag' "$src")
+          old=""
+          if [ -f "$dst" ]; then old=$(yq '.image.tag' "$dst"); fi
+          if [ "$new" = "$old" ]; then
+            echo "::notice::$TO already runs $SERVICE ${new::7}"
+            exit 0
+          fi
+
+          branch="promote/$SERVICE-$TO-${new::7}"
+          if [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            echo "::notice::A pull request for this promotion is already open"
+            exit 0
+          fi
+
+          mkdir -p "releases/$TO"
+          cp "$src" "$dst"
+          git config user.name "$BOT"
+          git config user.email "$BOT@users.noreply.github.com"
+          git switch -c "$branch"
+          git add "$dst"
+          git commit -m "$TO: $SERVICE ${new::7}"
+          git push --force origin "$branch"
+
+          if [ -n "$old" ]; then
+            changes="https://github.com/$APP_REPO/compare/$old...$new"
+          else
+            changes="First release to $TO: https://github.com/$APP_REPO/commit/$new"
+          fi
+          {
+            echo "Moves **$SERVICE** from $from to **$TO**. Requested by $REQUESTED_BY."
+            echo
+            echo "- Version now in $TO: ${old:-none}"
+            echo "- New version: $new"
+            echo "- Code changes: $changes"
+            echo
+            echo "Before approving:"
+            echo "- [ ] \`$SERVICE-$from\` is Healthy and its last sync Succeeded in Argo CD"
+            echo "- [ ] Database changes, if any, also work with the version now in $TO"
+            if [ "$TO" = "prod" ]; then
+              echo "- [ ] Release window agreed"
+              echo
+              echo "Merging does not deploy. A release manager then syncs \`$SERVICE-prod\` in Argo CD."
+            fi
+          } > /tmp/body.md
+          gh pr create --base main --head "$branch" --title "$TO: $SERVICE ${new::7}" --body-file /tmp/body.md

@@ -1,0 +1,17 @@
+# Defaults. Later files override earlier ones:
+#   services/<service>.yaml  ->  environments/<env>/values.yaml  ->  releases/<env>/<service>.yaml
+service: ""
+
+image:
+  registry: 175157388210.dkr.ecr.us-east-1.amazonaws.com
+  tag: "" # comes from releases/<env>/<service>.yaml
+
+replicas: 2
+
+database: false # true adds the service's own login from the db-passwords Secret
+
+smokePath: /healthz # must answer 200 after every deployment
+
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { cpu: 500m, memory: 384Mi }

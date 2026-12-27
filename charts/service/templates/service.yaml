@@ -1,0 +1,107 @@
+{{- $svc := required "service is required" .Values.service -}}
+{{- $tag := required "image.tag is required" .Values.image.tag -}}
+{{- $image := printf "%s/banking-eks/%s:%s" .Values.image.registry $svc $tag -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $svc }}
+  labels: { app: {{ $svc }}, app.kubernetes.io/part-of: banking-checkout }
+spec:
+  replicas: {{ .Values.replicas }}
+  revisionHistoryLimit: 3
+  selector:
+    matchLabels: { app: {{ $svc }} }
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: { app: {{ $svc }}, app.kubernetes.io/part-of: banking-checkout }
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: { matchLabels: { app: {{ $svc }} } }
+      containers:
+        - name: {{ $svc }}
+          image: {{ $image | quote }}
+          ports: [{ name: http, containerPort: 8080 }]
+          envFrom: [{ configMapRef: { name: banking-config } }]
+          env:
+            - { name: APP_SERVICE, value: {{ $svc | quote }} }
+            {{- if .Values.database }}
+            - { name: DB_USER, value: "svc_{{ $svc }}" }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: db-passwords, key: {{ $svc }} } }
+            {{- end }}
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            failureThreshold: 3
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $svc }}
+  labels: { app: {{ $svc }}, app.kubernetes.io/part-of: banking-checkout }
+spec:
+  type: ClusterIP
+  selector: { app: {{ $svc }} }
+  ports: [{ name: http, port: 80, targetPort: http }]
+---
+# Runs after the new pods are healthy. If it fails, Argo CD marks the sync as failed,
+# which tells the approver not to promote this version.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $svc }}-smoke
+  annotations:
+    argocd.argoproj.io/hook: PostSync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 3
+  activeDeadlineSeconds: 120
+  template:
+    metadata:
+      labels: { app: {{ $svc }}-smoke }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: smoke
+          image: {{ $image | quote }}
+          command:
+            - python
+            - -c
+            - |
+              import sys, urllib.request
+              with urllib.request.urlopen(sys.argv[1], timeout=15) as r:
+                  print(sys.argv[1], r.status)
+            - "http://{{ $svc }}{{ .Values.smokePath }}"
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { cpu: 200m, memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }

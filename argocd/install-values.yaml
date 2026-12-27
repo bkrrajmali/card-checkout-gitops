@@ -1,0 +1,19 @@
+# Values for the argo/argo-cd Helm chart: who may press Sync, and where.
+configs:
+  cm:
+    # Local logins for the lab. In a company, use SSO and map its groups below instead.
+    accounts.developer: login
+    accounts.releasemanager: login
+  rbac:
+    policy.default: ""
+    policy.csv: |
+      p, role:developer, applications, get, banking/*, allow
+      p, role:developer, logs, get, banking/*, allow
+      p, role:developer, applications, sync, banking/*-dev, allow
+
+      p, role:release-manager, applications, get, banking/*, allow
+      p, role:release-manager, logs, get, banking/*, allow
+      p, role:release-manager, applications, sync, banking/*, allow
+
+      g, developer, role:developer
+      g, releasemanager, role:release-manager

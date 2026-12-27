@@ -1,0 +1,43 @@
+# Renders every release the way Argo CD will, and checks it against the Kubernetes schemas.
+# Make "validate" a required status check on main.
+name: Validate
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install kubeconform
+        run: |
+          curl -sSfLo /tmp/kc.tgz https://github.com/yannh/kubeconform/releases/download/v0.8.0/kubeconform-linux-amd64.tar.gz
+          tar -xzf /tmp/kc.tgz -C /tmp kubeconform
+
+      - name: Render and check
+        shell: bash # turns on pipefail, so a chart error fails the check
+        run: |
+          shopt -s nullglob
+          for release in releases/*/*.yaml; do
+            env=$(basename "$(dirname "$release")")
+            svc=$(basename "$release" .yaml)
+            echo "== $svc in $env"
+            if [ "$(yq '.service' "$release")" != "$svc" ]; then
+              echo "::error file=$release::service must be $svc"
+              exit 1
+            fi
+            helm template "$svc-$env" charts/service --namespace "banking-$env" \
+              -f "services/$svc.yaml" -f "environments/$env/values.yaml" -f "$release" \
+              | /tmp/kubeconform -strict -summary
+          done
+          /tmp/kubeconform -strict -summary environments/*/platform/

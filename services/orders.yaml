@@ -1,0 +1,2 @@
+service: orders
+database: true

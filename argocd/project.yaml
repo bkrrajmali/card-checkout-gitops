@@ -1,0 +1,21 @@
+# The fence around this app: which repo, namespaces and object kinds Argo CD may use for it.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: banking
+  namespace: argocd
+spec:
+  description: Card checkout, five microservices
+  sourceRepos:
+    - https://github.com/bkrrajmali/card-checkout-gitops.git
+  destinations:
+    - { server: https://kubernetes.default.svc, namespace: banking-dev }
+    - { server: https://kubernetes.default.svc, namespace: banking-staging }
+    - { server: https://kubernetes.default.svc, namespace: banking-prod }
+  clusterResourceWhitelist:
+    - { group: "", kind: Namespace }
+  namespaceResourceWhitelist:
+    - { group: apps, kind: Deployment }
+    - { group: batch, kind: Job }
+    - { group: "", kind: Service }
+    - { group: "", kind: ConfigMap }

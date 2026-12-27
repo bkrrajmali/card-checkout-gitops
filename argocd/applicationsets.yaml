@@ -1,0 +1,90 @@
+# One Application per file in releases/: releases/dev/orders.yaml becomes "orders-dev".
+# dev and staging sync by themselves. prod waits for someone to press Sync.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: banking-services
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  syncPolicy:
+    preserveResourcesOnDeletion: true # deleting this object must not delete running services
+  generators:
+    - git:
+        repoURL: https://github.com/bkrrajmali/card-checkout-gitops.git
+        revision: main
+        files:
+          - path: "releases/*/*.yaml"
+  template:
+    metadata:
+      name: "{{ .service }}-{{ .path.basename }}"
+      labels:
+        env: "{{ .path.basename }}"
+        service: "{{ .service }}"
+    spec:
+      project: banking
+      source:
+        repoURL: https://github.com/bkrrajmali/card-checkout-gitops.git
+        targetRevision: main
+        path: charts/service
+        helm:
+          valueFiles:
+            - "../../services/{{ .service }}.yaml"
+            - "../../environments/{{ .path.basename }}/values.yaml"
+            - "../../releases/{{ .path.basename }}/{{ .service }}.yaml"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "banking-{{ .path.basename }}"
+      syncPolicy:
+        retry:
+          limit: 5
+          backoff: { duration: 10s, factor: 2, maxDuration: 3m }
+  templatePatch: |
+    {{- if ne .path.basename "prod" }}
+    spec:
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+    {{- end }}
+---
+# The namespace and shared settings of each environment, with the same rule for prod.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: banking-platform
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  generators:
+    - list:
+        elements:
+          - env: dev
+          - env: staging
+          - env: prod
+  template:
+    metadata:
+      name: "platform-{{ .env }}"
+      labels:
+        env: "{{ .env }}"
+    spec:
+      project: banking
+      source:
+        repoURL: https://github.com/bkrrajmali/card-checkout-gitops.git
+        targetRevision: main
+        path: "environments/{{ .env }}/platform"
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "banking-{{ .env }}"
+  templatePatch: |
+    {{- if ne .env "prod" }}
+    spec:
+      syncPolicy:
+        automated:
+          prune: false
+          selfHeal: true
+    {{- end }}
